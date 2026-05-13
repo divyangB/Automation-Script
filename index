@@ -1,0 +1,181 @@
+function getGmailEmails() {
+  var props = PropertiesService.getScriptProperties();
+  var lastRun = props.getProperty("LAST_RUN_TIME");
+
+  var query = "";
+  if (lastRun) {
+    query = "after:" + Math.floor(new Date(lastRun).getTime() / 1000);
+  }
+
+  var threads = GmailApp.search(query);
+  var latestTime = lastRun ? new Date(lastRun) : new Date(0);
+
+  var spreadSheetId = '10AfOol4L7SBsF-eSjqzSaiQrf2RObKd_RfTEaefBQM0';
+  var sheetName = "Enquiry Email";
+  var ss = SpreadsheetApp.openById(spreadSheetId);
+  var sheet = ss.getSheetByName(sheetName);
+  var timezone = ss.getSpreadsheetTimeZone();
+
+  var data = [];
+
+  for (var i = 0; i < threads.length; i++) {
+    var messages = threads[i].getMessages();
+    var msgCount = threads[i].getMessageCount();
+
+    for (var j = 0; j < messages.length; j++) {
+      var message = messages[j];
+
+      if (lastRun && message.getDate() <= new Date(lastRun)) continue;
+      if (!message.isInInbox()) continue;
+
+      var msgDate = message.getDate();
+      var subjectText = message.getSubject();
+      var fromSend = message.getFrom();
+      var toSend = message.getTo();
+      var bodyContent = message.getPlainBody();
+
+      //  CLASSIFICATION
+      var category = classifyEmail(subjectText, fromSend, bodyContent);
+
+      //  LIMIT BODY SIZE (avoid 50k error)
+      var MAX_LENGTH = 45000;
+      if (bodyContent.length > MAX_LENGTH) {
+      bodyContent = bodyContent.substring(0, MAX_LENGTH) + " ...[truncated]";
+      }
+
+      var dateTime = Utilities.formatDate(msgDate, timezone, "dd-MM-yyyy HH:mm:ss");
+
+      // DATA PUSH
+      data.push([
+        dateTime,
+        msgCount,
+        fromSend,
+        toSend,
+        subjectText,
+        bodyContent,
+        category
+      ]);
+
+      if (msgDate > latestTime) {
+        latestTime = msgDate;
+      }
+    }
+  }
+
+  if (data.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, data.length, data[0].length).setValues(data);
+  }
+
+  props.setProperty("LAST_RUN_TIME", latestTime.toISOString());
+
+  Logger.log("Script ran at: " + new Date() + " | New rows added: " + data.length);
+}
+
+
+// CLASSIFICATION OF THE EMAILS
+function classifyEmail(subject, from, body) {
+  subject = subject.toLowerCase();
+  from = from.toLowerCase();
+  body = body.toLowerCase();
+
+  //  Newsletter
+  if (
+    subject.includes("newsletter") 
+  ) {
+    return "Newsletter";
+  }
+
+  // Enquiry
+  if (
+    subject.includes("webform submission from: contact us") ||
+    subject.includes("enquiry")||
+    body.includes("we are looking for")||
+    subject.includes("looking for")||
+    subject.includes("leasing")||
+    body.includes("leasing")
+
+  ) {
+    return "Enquiry";
+  }
+  // Business Development
+  if (
+    subject.includes("request quotation")||
+    body.includes("request quotation")
+  ) {
+    return "Business Development";
+  }
+  // Procurement
+  if(
+    subject.includes("proposal")||
+    body.includes("proposal") ||
+    body.includes("company profile")
+  ){
+    return "Procurement";
+  }
+  // Promotional
+  if (
+    body.includes("request a demo") ||
+    body.includes("request a callback") ||
+    body.includes("program")
+
+  ) {
+    return "Promotional";
+  }
+
+  //Invitations
+  if(
+    subject.includes("invitation") ||
+    subject.includes("expression of interest")||
+    subject.includes("expo")||
+    subject.includes("trade fair")||
+    subject.includes("trade fairs")||
+    body.includes("trade fair")||
+    body.includes("trade show")||
+    body.includes("participation")||
+    subject.includes("trade show")||
+    body.includes("invite")
+  ){
+    return "Invitation";
+  }
+
+  // HR Related
+  if(
+    subject.includes("employment")||
+    body.includes("employment")||
+    subject.includes("talent")||
+    body.includes("talent")||
+    subject.includes("background verification")||
+    body.includes("background verification")
+  ){
+    return "HR";
+  }
+
+  // Default
+  return "Other";
+}
+
+
+// AUTO TRIGGER
+function createTimeTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === "getGmailEmails") {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  ScriptApp.newTrigger("getGmailEmails")
+    .timeBased()
+    .everyMinutes(5)
+    .create();
+}
+
+
+// MENU
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('Email Fetcher')
+    .addItem('Fetch New Emails', 'getGmailEmails')
+    .addToUi();
+}
